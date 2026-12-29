@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scholarship Finder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+            <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">Scholarship Finder</div>
+          <div class="brand-sub">Eligibility Console</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary">
+        <div class="nav-label">Workspace</div>
+        <button class="nav-item active" data-tab="dashboard">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-tab="students">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Students</span>
+          <span class="nav-count" id="nav-student-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="results">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Results</span>
+          <span class="nav-count" id="nav-result-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="schedule">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Auto Schedule</span>
+          <span class="nav-dot" id="nav-sched-dot"></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="health-title">System Health</div>
+        <div class="health-list" id="env-health">
+          <div class="health-row"><span class="dot"></span> Checking…</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">Overview</h1>
+          <p class="subtitle" id="page-subtitle">Run eligibility checks across your student roster and review live logs.</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="status-pill idle" id="global-status-pill">Idle</span>
+          <button class="btn btn-primary" id="quick-run-btn" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Run Now</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- TAB: DASHBOARD -->
+      <section class="tab-panel active" id="tab-dashboard">
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-label">Active Students</div>
+            <div class="kpi-value" id="metric-students">0</div>
+            <div class="kpi-hint" id="metric-students-hint">0 total uploaded</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">Latest Matches</div>
+            <div class="kpi-value" id="metric-matches">—</div>
+            <div class="kpi-hint" id="metric-matches-hint">No runs yet</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-label">Monitored Sources</div>
+            <div class="kpi-value" id="metric-sources">27</div>
+            <div class="kpi-hint" id="metric-sources-hint">11 fixed · 16 search</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-head">
+              <div class="kpi-label">Auto Schedule</div>
+              <button class="btn btn-xs btn-ghost" id="metric-sched-toggle-btn" type="button">Resume</button>
+            </div>
+            <div class="kpi-value kpi-value-sm" id="metric-schedule">Paused</div>
+            <div class="kpi-hint" id="metric-schedule-hint">Configure schedule</div>
+          </div>
+        </div>
+
+        <div class="workspace-grid">
+          <!-- Left: Run Config -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Run Configuration</h2>
+                <p class="panel-desc">Sources are fetched once and evaluated separately for each selected student.</p>
+              </div>
+              <button class="link-btn" id="toggle-all-run-students" type="button">Toggle all</button>
+            </div>
+
+            <div class="checklist-box" id="run-student-list"></div>
+
+            <label class="switch-row">
+              <input type="checkbox" id="run-send-email" checked />
+              <span class="switch-track"></span>
+              <span>Send email digest to students with new matches</span>
+            </label>
+
+            <div class="panel-actions">
+              <button class="btn btn-primary btn-lg" id="start-run-btn" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span>Start Run</span>
+              </button>
+              <button class="btn btn-danger btn-lg hidden" id="stop-run-btn" type="button">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                <span>Stop Run</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: Live Progress -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Live Progress</h2>
+                <p class="panel-desc" id="progress-message">Ready to start a run.</p>
+              </div>
+              <span class="pct-label" id="progress-pct">0%</span>
+            </div>
+
+            <div class="progress-track">
+              <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+
+            <div class="meta-strip">
+              <span id="progress-phase">Phase: idle</span>
+              <span class="sep">/</span>
+              <span id="progress-student">Student: —</span>
+              <span class="sep">/</span>
+              <span id="progress-elapsed">Elapsed: —</span>
+            </div>
+
+            <div class="console-box" id="run-logs">
+              <div class="log-empty">Execution logs will stream here during a run.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: STUDENTS -->
+      <section class="tab-panel" id="tab-students">
+        <div class="panel upload-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Student Roster</h2>
+              <p class="panel-desc">Import a CSV or JSON file to add or update students, or add them individually.</p>
+            </div>
+            <div class="head-actions">
+              <a class="btn btn-ghost" href="/api/students/template" download="students_template.csv">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Sample CSV</span>
+              </a>
+              <button class="btn btn-primary" id="add-student-btn" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Add Student</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="student-file-input" accept=".csv,.json,text/csv,application/json" hidden />
+            <svg class="drop-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div class="drop-text">Drop a CSV or JSON file here, or <button type="button" class="link-btn" id="browse-file-btn">choose a file</button></div>
+            <div class="drop-hint">Supports <code>name</code>, <code>email</code>, <code>nationality</code>, <code>university</code>, <code>degree_level</code>, <code>semester</code>, <code>major</code>, <code>interests</code>, <code>seeking</code>, <code>notes</code></div>
+          </div>
+
+          <label class="checkbox-inline" style="margin-top:12px;">
+            <input type="checkbox" id="upload-replace" />
+            <span>Replace existing roster on upload</span>
+          </label>
+        </div>
+
+        <div class="roster-table-wrap">
+          <div class="roster-list" id="students-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB: RESULTS -->
+      <section class="tab-panel" id="tab-results">
+        <div class="toolbar-panel">
+          <div class="filter-group">
+            <label for="run-select">Run</label>
+            <select id="run-select" class="input"></select>
+          </div>
+          <div class="filter-group">
+            <label for="result-student-select">Student</label>
+            <select id="result-student-select" class="input"></select>
+          </div>
+          <div class="filter-group filter-grow">
+            <label for="result-search">Search</label>
+            <input type="text" id="result-search" class="input" placeholder="Program, organization, location, field…" />
+          </div>
+          <div class="filter-group">
+            <label>View</label>
+            <div class="segmented" id="result-view-seg" role="tablist" aria-label="Filter results">
+              <button type="button" class="seg-btn active" data-view="eligible">Eligible</button>
+              <button type="button" class="seg-btn" data-view="new">New</button>
+              <button type="button" class="seg-btn" data-view="rejected">Rejected</button>
+            </div>
+            <select id="result-view-select" class="hidden" aria-hidden="true">
+              <option value="eligible">Eligible</option>
+              <option value="new">New</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="summary-strip hidden" id="run-summary-bar"></div>
+        <div class="results-list" id="results-grid"></div>
+      </section>
+
+      <!-- TAB: SCHEDULE -->
+      <section class="tab-panel" id="tab-schedule">
+        <div class="workspace-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Schedule Settings</h2>
+                <p class="panel-desc">Choose any repeat cadence. Leave students unchecked to automatically include new active students.</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="sched-pause-resume-btn">Resume</button>
+            </div>
+
+            <form id="schedule-form" class="form-stack">
+              <label class="switch-row switch-card">
+                <input type="checkbox" id="sched-enabled" />
+                <span class="switch-track"></span>
+                <span><strong>Automatic runs enabled</strong></span>
+              </label>
+
+              <div class="field">
+                <label>Repeat cadence</label>
+                <div class="segmented segmented-wide" id="sched-mode-seg" role="radiogroup" aria-label="Repeat cadence">
+                  <button type="button" class="seg-btn" data-mode="minutes">Minutes</button>
+                  <button type="button" class="seg-btn" data-mode="hours">Hours</button>
+                  <button type="button" class="seg-btn" data-mode="daily">Daily</button>
+                  <button type="button" class="seg-btn" data-mode="days">Days</button>
+                  <button type="button" class="seg-btn active" data-mode="weekly">Weekly</button>
+                </div>
+                <select id="sched-mode" class="hidden" aria-hidden="true">
+                  <option value="minutes">minutes</option>
+                  <option value="hours">hours</option>
+                  <option value="daily">daily</option>
+                  <option value="days">days</option>
+                  <option value="weekly">weekly</option>
+                </select>
+              </div>
+
+              <div class="form-row">
+                <div class="field hidden" id="sched-interval-wrap">
+                  <label for="sched-interval" id="sched-interval-label">Every</label>
+                  <input type="number" id="sched-interval" class="input" min="1" max="365" value="6" />
+                </div>
+                <div class="field hidden" id="sched-day-wrap">
+                  <label for="sched-day">Day of week</label>
+                  <select id="sched-day" class="input">
+                    <option value="monday">Monday</option>
+                    <option value="tuesday">Tuesday</option>
+                    <option value="wednesday">Wednesday</option>
+                    <option value="thursday">Thursday</option>
+                    <option value="friday">Friday</option>
+                    <option value="saturday">Saturday</option>
+                    <option value="sunday">Sunday</option>
+                  </select>
+                </div>
+                <div class="field" id="sched-time-wrap">
+                  <label for="sched-time">Time (local)</label>
+                  <input type="time" id="sched-time" class="input" value="09:00" />
+                </div>
+              </div>
+
+              <div class="schedule-preview" id="sched-preview">Runs: Weekly · Monday 09:00</div>
+
+              <label class="switch-row">
+                <input type="checkbox" id="sched-email" checked />
+                <span class="switch-track"></span>
+                <span>Email digests automatically after each run</span>
+              </label>
+
+              <div class="field">
+                <label>Students filter (unchecked = all active students, including newly added)</label>
+                <div class="checklist-box" id="sched-student-list"></div>
+              </div>
+
+              <div class="panel-actions">
+                <button type="submit" class="btn btn-primary btn-lg">Save Schedule</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Status</h2>
+                <p class="panel-desc">Current timer state on this machine.</p>
+              </div>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row"><span>State</span><strong id="sched-state-label">Paused</strong></div>
+              <div class="kv-row"><span>Frequency</span><strong id="sched-freq-label">—</strong></div>
+              <div class="kv-row"><span>Next run</span><strong id="sched-next-label">—</strong></div>
+              <div class="kv-row"><span>Last run</span><strong id="sched-last-label">Never</strong></div>
+            </div>
+
+            <div class="note-box">
+              <div class="note-title">Running in the background</div>
+              <p>The timer checks every 20 seconds and triggers runs while the server stays open:</p>
+              <pre><code>.\venv\Scripts\python.exe -X utf8 -u -m web.server --port 8000</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Student Modal -->
+  <div class="modal-backdrop hidden" id="student-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modal-title">Add Student</h2>
+        <button class="icon-btn" id="close-modal-btn" type="button" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="student-form" class="form-stack">
+        <input type="hidden" id="stu-id" />
+        <div class="form-row">
+          <div class="field">
+            <label for="stu-name">Full name *</label>
+            <input type="text" id="stu-name" class="input" required placeholder="Ayesha Khan" />
+          </div>
+          <div class="field">
+            <label for="stu-email">Email</label>
+            <input type="email" id="stu-email" class="input" placeholder="student@example.com" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="stu-nationality">Nationality</label>
+            <input type="text" id="stu-nationality" class="input" value="Pakistani" />
+          </div>
+          <div class="field">
+            <label for="stu-university">University</label>
+            <input type="text" id="stu-university" class="input" placeholder="UET Lahore" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="stu-degree">Degree level</label>
+            <select id="stu-degree" class="input">
+              <option value="Undergraduate">Undergraduate</option>
+              <option value="Master's">Master's</option>
+              <option value="PhD">PhD</option>
+              <option value="Recent Graduate">Recent Graduate</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="stu-semester">Semester / year</label>
+            <input type="text" id="stu-semester" class="input" placeholder="5th semester (Fall 2026)" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="stu-major">Major</label>
+          <input type="text" id="stu-major" class="input" value="Computer Science" />
+        </div>
+        <div class="field">
+          <label for="stu-interests">Interests</label>
+          <input type="text" id="stu-interests" class="input" placeholder="AI/ML, Software Engineering, Cybersecurity, Research" />
+        </div>
+        <div class="field">
+          <label for="stu-seeking">Opportunities seeking</label>
+          <input type="text" id="stu-seeking" class="input" placeholder="Research internships, SWE internships, funded summer programs" />
+        </div>
+        <div class="field">
+          <label for="stu-notes">Notes / background</label>
+          <textarea id="stu-notes" class="input textarea" rows="2" placeholder="Projects, coursework, constraints…"></textarea>
+        </div>
+        <label class="switch-row">
+          <input type="checkbox" id="stu-active" checked />
+          <span class="switch-track"></span>
+          <span>Active (included in scheduled runs)</span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="cancel-modal-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Student</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

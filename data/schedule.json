@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "mode": "weekly",
+  "interval": 1,
+  "day_of_week": "tuesday",
+  "time": "21:00",
+  "send_email": true,
+  "student_ids": [],
+  "last_run_at": "2026-12-29T21:00:19",
+  "next_run_at": null
+}

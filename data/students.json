@@ -1,0 +1,17 @@
+[
+  {
+    "id": "default-1",
+    "name": "Hamdan (Default Profile)",
+    "email": "hamdanaleem096@gmail.com",
+    "nationality": "Pakistani",
+    "university": "FAST-NUCES, Pakistan",
+    "degree_level": "Undergraduate",
+    "semester": "5th semester (Fall 2026)",
+    "major": "Computer Science",
+    "interests": "AI/ML, Deep Learning, NLP, LLMs, Computer Vision, Software Engineering, Research, Data Science, Cybersecurity, Cloud, Systems, Open Source",
+    "seeking": "Research internships (highest priority, especially funded), software engineering internships, summer research programs, fellowships, mentorship programs, open-source programs, CS scholarships, remote research opportunities",
+    "notes": "Studied ML fundamentals, logistic regression, backpropagation and from-scratch implementations. Building AI/ML and software projects.",
+    "active": true,
+    "updated_at": "2026-12-29T20:39:46"
+  }
+]

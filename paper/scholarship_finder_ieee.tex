@@ -1,0 +1,664 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{url}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc,shapes.geometric,shapes.multipart}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+% Refined cohesive palette for diagrams & charts
+\definecolor{navyDark}{RGB}{27,54,93}
+\definecolor{navySoft}{RGB}{232,238,247}
+\definecolor{tealDark}{RGB}{14,124,123}
+\definecolor{tealSoft}{RGB}{224,242,241}
+\definecolor{amberDark}{RGB}{194,85,18}
+\definecolor{amberSoft}{RGB}{254,240,227}
+\definecolor{slateBg}{RGB}{246,248,251}
+\definecolor{slateLine}{RGB}{152,162,179}
+\definecolor{slateDark}{RGB}{71,84,103}
+\definecolor{redSoft}{RGB}{254,232,232}
+\definecolor{redDark}{RGB}{180,35,24}
+\definecolor{runA}{RGB}{93,173,226}
+\definecolor{runAtwo}{RGB}{245,176,65}
+\definecolor{onLine}{RGB}{31,97,141}
+\definecolor{chgLine}{RGB}{211,84,0}
+
+\begin{document}
+
+\title{LLM-Assisted Eligibility Screening and URL-Level Deduplication for Multi-Student Scholarship and Internship Discovery}
+
+\author{
+\IEEEauthorblockN{Hamdan Aleem}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{University of Engineering and Technology Lahore}\\
+Lahore, Pakistan \\
+hamdanaleem096@gmail.com}
+\and
+\IEEEauthorblockN{Ghayoor Usman}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{University of Engineering and Technology Lahore}\\
+Lahore, Pakistan \\
+ghayoorbhai7120@gmail.com}
+}
+\maketitle
+
+\begin{abstract}
+International Computer Science undergraduates frequently miss funded research internships, fellowships, and scholarships because eligibility constraints---such as nationality, degree level, enrollment semester, and work authorization---are buried in heterogeneous prose across institutional pages and third-party aggregators. Scholarship Finder (Opportunity Finder) is an automated pipeline that monitors 27 curated sources (11 fixed institutional pages and 16 Google Search queries via the Serper API), extracts plain text using HTML boilerplate stripping, evaluates each candidate against a structured student profile using \texttt{gemini-3.5-flash-lite} with a 20-field JSON output schema, deduplicates previously sent items via SHA-256 hashing, and delivers email digests over SMTP, Brevo, or Resend. During a live audit of the baseline pipeline on December~29, 2026 (43 total HTTP fetch attempts yielding 32 retrieved pages), we identified three concrete engineering defects: (1) duplicate URLs across search queries wasted 4 of 32 LLM evaluations (12.5\%), and hashing \texttt{url|source\_name} caused the same Max Planck listing to be emailed twice in one digest; (2) the recipient address and candidate profile were hardcoded, blocking multi-student operation and ignoring \texttt{NOTIFY\_EMAIL}; and (3) results were ephemeral terminal logs with no cancellation safety or configurable scheduling. We repaired all three defects and built a zero-dependency multi-student web dashboard supporting CSV/JSON roster upload, persistent run auditing (including rejection reasons), and flexible scheduling (minutes, hours, daily, days, and weekly). In the live evaluation, 17 of 32 fetched pages passed all four eligibility gates, 15 were rejected (12 ineligible, 2 expired deadlines, 1 irrelevant), 13 were suppressed by prior memory, and 4 new entries were emailed; 9 of 43 fetches (20.9\%) were blocked by HTTP~403 anti-bot defenses and 2 (4.7\%) timed out, highlighting static HTML scraping as the primary remaining bottleneck.
+\end{abstract}
+
+\begin{IEEEkeywords}
+large language models, automated opportunity discovery, eligibility classification, web information extraction, URL deduplication, multi-student scheduling
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Discovering legitimate, funded internships, summer research programs, and scholarships is a recurring challenge for undergraduate Computer Science students, particularly international applicants from countries such as Pakistan. Program announcements are scattered across university labs, open-source foundations, corporate career portals, and aggregator blogs. Even after locating a candidate link, determining whether a specific student can actually apply requires reading dense eligibility prose covering citizenship restrictions, U.S.\ or EU work authorization, enrollment status (e.g., penultimate-year undergraduate versus Master's/PhD), and rolling or expired deadlines. Traditional keyword-based job alerts surface high volumes of irrelevant or restricted listings because lexical matching cannot reliably distinguish \emph{``open to international students''} from \emph{``must be authorized to work in the United States without sponsorship.''}
+
+Scholarship Finder (also titled \emph{Opportunity Finder} in its repository) addresses this problem with an automated pipeline combining deterministic web collection, zero-shot large language model (LLM) screening, persistent deduplication, and automated email delivery. The system monitors 27 configured sources: 11 fixed pages for prestigious programs (including MLH Fellowship, Google Summer of Code, LFX Mentorship, Outreachy, MITACS Globalink, DAAD RISE Germany, CERN Openlab, ETH Zurich, EPFL, Caltech SURF, and KAUST VSRP) and 16 web search queries issued via the Serper Google Search API. Each fetched page is stripped of navigation and script boilerplate via BeautifulSoup, truncated to 10,000 characters, and submitted to \texttt{gemini-3.5-flash-lite} at temperature 0.0 to populate a 20-field JSON schema covering relevance, eligibility, deadline status, legitimacy, funding, and application instructions.
+
+While deploying and auditing the baseline system in a live end-to-end run on December~29, 2026, we uncovered several concrete defects that undermined efficiency, correctness, and usability for multiple students:
+\begin{enumerate}
+  \item \textbf{Duplicate evaluation and notification bug:} Of 32 successfully fetched HTML pages, 4 were exact URL duplicates returned by overlapping search queries or fixed pages (12.5\% wasted LLM calls and rate-limit wait time). Worse, the baseline deduplication key hashed \texttt{url|source\_name} rather than the normalized URL alone, causing the same Max Planck internship URL to appear twice inside a single email digest.
+  \item \textbf{Hardcoded profile and email routing:} Although the documentation listed \texttt{NOTIFY\_EMAIL} as an environment override, \texttt{notify.py} ignored it and hardcoded both sender (for Brevo) and recipient to a single email address. Likewise, \texttt{filter.py} evaluated all runs against one static \texttt{PROFILE} string in \texttt{config.py}.
+  \item \textbf{Ephemeral outputs and rigid execution:} Candidate lists and rejection reasons existed only in transient console output, making it impossible to audit why an opportunity passed or failed. Scheduling was restricted to a fixed daily GitHub Actions cron job, and interrupting a run could still emit partial emails.
+\end{enumerate}
+
+The contribution of this paper is therefore practical and sharply scoped: we document the architecture and empirical behavior of the Scholarship Finder LLM-assisted screening pipeline on a real 27-source live run, diagnose its exact failure modes (including HTTP~403 blocking, transient Gemini~503 errors, and duplicate hashing), and present our upgraded multi-student architecture featuring normalized URL deduplication, per-student profile evaluation and memory, cancellation-safe execution, persistent audit logs, and a zero-dependency web dashboard with flexible auto-scheduling.
+
+\section{Literature Review}
+
+Our literature review spans five themes directly underlying Scholarship Finder: LLM reasoning and tool-using agents, retrieval- and web-augmented generation, LLM-based structured evaluation and reliability, personalized job/opportunity recommendation, and web crawling with duplicate detection.
+
+\subsection{Few-shot and Chain-of-Thought LLM reasoning}
+Brown et al.\ demonstrated that large autoregressive language models such as GPT-3 can perform diverse NLP classification and extraction tasks in zero-shot and few-shot settings purely through natural-language instructions, eliminating task-specific fine-tuning \cite{brown2020}. This capability motivates Scholarship Finder's decision to avoid training a custom eligibility classifier on scarce labeled scholarship data. Building on this paradigm, Wei et al.\ introduced Chain-of-Thought (CoT) prompting, showing that instructing models to articulate intermediate reasoning steps markedly improves multi-step reasoning \cite{wei2022}. Kojima et al.\ further showed that such reasoning can be elicited zero-shot with a simple step-by-step cue \cite{kojima2022}. Although our production prompt enforces strict JSON output with a concise one-sentence reasoning field rather than full CoT traces, requesting an explicit rationale makes each decision easier to audit.
+
+\subsection{Tool-using and web agents}
+Yao et al.\ proposed ReAct, interleaving verbal reasoning traces with external tool actions such as search and lookup queries \cite{yao2023}. Similarly, Schick et al.\ introduced Toolformer, showing that language models can learn to invoke external APIs in a self-supervised manner \cite{schick2023}. Zhou et al.\ released WebArena, a realistic self-hostable web environment showing that autonomous agents still struggle with long-horizon browsing tasks \cite{zhou2024}. Scholarship Finder therefore adopts a deterministic, safety-constrained form of orchestration: rather than letting the LLM choose arbitrary URLs or actions, Python code invokes the Serper search API and HTTP fetcher and passes cleaned page observations to the model with automatic function calling disabled.
+
+\subsection{Retrieval-augmented and browser-assisted generation}
+Lewis et al.\ formalized Retrieval-Augmented Generation (RAG), pairing a dense passage retriever with a sequence-to-sequence generator so outputs stay grounded in external passages \cite{lewis2020}. Extending this principle to the live web, Nakano et al.\ built WebGPT, which navigates a text-based browser and cites sources to answer open-ended questions \cite{nakano2021}. More recently, Deng et al.\ introduced Mind2Web, a dataset of over 2,000 tasks across 137 websites, with a two-stage framework that filters large HTML documents before invoking an LLM \cite{deng2023}. Our pipeline mirrors this two-stage design on a smaller footprint. Retrieved pages are also an attack surface: Greshake et al.\ showed that instructions planted in external content can hijack LLM-integrated applications through indirect prompt injection \cite{greshake2023}.
+
+\subsection{LLM-as-a-judge evaluation and hallucination risks}
+Zheng et al.\ investigated strong LLMs as automated judges, showing high agreement with human evaluators while identifying systematic biases such as position and verbosity preference \cite{zheng2023}. In our context, Gemini acts as an automated eligibility judge over untrusted scraped pages, making conservative gating rules essential. Ji et al.\ surveyed hallucination in natural language generation, distinguishing intrinsic from extrinsic hallucinations \cite{ji2023}. Scholarship Finder reduces extrinsic fabrication by prompting Gemini to emit \texttt{``Not specified''} when details are absent and by setting temperature to 0.0. Wang et al.\ showed that self-consistency, which samples multiple reasoning paths and takes a majority vote, improves reliability over a single greedy generation \cite{wang2023}.
+
+\subsection{Personalized job and opportunity recommender systems}
+de Ruijt and Bhulai reviewed Job Recommender Systems (JRS) literature, highlighting considerations such as temporal validity and reciprocal matching that distinguish opportunity matching from product recommendation \cite{deruijt2021}. Wu et al.\ surveyed LLMs for recommendation, covering both their use as feature extractors and as direct recommenders \cite{wu2024}. Our eligibility gate explicitly models temporal validity (\texttt{deadline\_passed} against the injected ISO date) and host-side requirements (nationality, degree level, semester, and work authorization), while storing human-readable rejection reasons.
+
+\subsection{Web crawling, content extraction, and deduplication}
+Kushmerick, Weld, and Doorenbos introduced wrapper induction to learn extraction rules from semi-structured HTML \cite{kushmerick1997}, but site-specific wrappers break when websites change. Scholarship Finder instead strips boilerplate elements, in the spirit of Kohlsch\"{u}tter et al.'s use of shallow features to isolate primary content \cite{kohlschutter2010}. Olston and Najork survey crawler architecture, politeness, and revisit policies \cite{olston2010}, while the Robots Exclusion Protocol standardizes how sites state which paths crawlers should avoid \cite{rfc9309}. For redundancy, Broder defined document resemblance measures \cite{broder1997}, Charikar developed similarity-preserving hashing \cite{charikar2002}, and Manku et al.\ applied SimHash to large-scale near-duplicate detection \cite{manku2007}; Bloom's hash coding offers compact membership tests \cite{bloom1970}. At our small corpus scale, SHA-256 \cite{fips180} over normalized URLs is sufficient. URI syntax and normalization principles are defined in RFC~3986 \cite{rfc3986}, although mirror and aggregator URLs remain an open challenge.
+
+\subsection{Summary of the reviewed work}
+Table~\ref{tab:lit} compares twelve primary studies. While prior work establishes strong foundations, few published systems examine the end-to-end engineering trade-offs of a free-tier automated multi-student scholarship screener, particularly how HTTP~403 defenses, duplicate URL hashing, transient API errors, and hardcoded routing affect real-world reliability.
+
+\begin{table*}[t]
+\caption{Comparison of the reviewed studies}
+\label{tab:lit}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{|c|P{2.9cm}|P{1.8cm}|P{2.1cm}|L|L|L|}
+\hline
+\textbf{Sr} & \textbf{Title} & \textbf{Author(s)} & \textbf{Dataset / Setting} & \textbf{Techniques} & \textbf{Contribution} & \textbf{Limitations} \\
+\hline
+1 & Language models are few-shot learners \cite{brown2020} & T. B. Brown et al. & Multi-task NLP benchmarks & Zero-/few-shot prompting on GPT-3 & General task execution without fine-tuning & High cost, prompt sensitivity, no live web access \\
+\hline
+2 & Chain-of-thought prompting \cite{wei2022} & J. Wei et al. & Arithmetic, commonsense, symbolic QA & Intermediate step-by-step prompting & Large gains on multi-step reasoning & Requires capable models; more tokens \\
+\hline
+3 & ReAct \cite{yao2023} & S. Yao et al. & HotpotQA, FEVER, ALFWorld, WebShop & Interleaved thought and action traces & Grounded decisions with less hallucination & Longer latency; sensitive to tool errors \\
+\hline
+4 & Toolformer \cite{schick2023} & T. Schick et al. & Self-supervised text corpora & API call insertion & Models invoke tools when helpful & Focused on simple APIs \\
+\hline
+5 & Retrieval-augmented generation \cite{lewis2020} & P. Lewis et al. & Wikipedia, open-domain QA & Dense retriever + BART & Answers grounded in external passages & Depends on retrieval quality \\
+\hline
+6 & WebGPT \cite{nakano2021} & R. Nakano et al. & ELI5 long-form QA & Imitation learning + human feedback & Cited, browser-assisted answers & Expensive training; slow browsing \\
+\hline
+7 & Mind2Web \cite{deng2023} & X. Deng et al. & 2,000+ tasks, 137 websites & HTML filtering + LLM actions & Benchmark for real-world web agents & Complex DOM handling \\
+\hline
+8 & Judging LLM-as-a-judge \cite{zheng2023} & L. Zheng et al. & MT-Bench, Chatbot Arena & LLM rubric evaluation & Scalable judge with high human agreement & Position and verbosity biases \\
+\hline
+9 & Survey of hallucination in NLG \cite{ji2023} & Z. Ji et al. & Cross-task NLG literature & Intrinsic vs.\ extrinsic taxonomy & Framework for faithfulness evaluation & Detection remains difficult \\
+\hline
+10 & Job recommender systems: A review \cite{deruijt2021} & C. de Ruijt, S. Bhulai & Survey of JRS literature & Taxonomy of JRS approaches & Highlights temporal and reciprocal aspects & Limited coverage of LLM screening \\
+\hline
+11 & Boilerplate detection \cite{kohlschutter2010} & C. Kohlsch\"{u}tter et al. & Web article corpora & Shallow text features & Accurate boilerplate removal & Not designed for JavaScript-rendered pages \\
+\hline
+12 & Detecting near-duplicates \cite{manku2007} & G. S. Manku et al. & Multi-billion-page crawl & SimHash and Hamming lookup & Scales near-duplicate detection & Overkill for small lists \\
+\hline
+\end{tabularx}
+\end{table*}
+
+\section{Dataset and Source Configuration}
+
+\subsection{Monitored source corpus}
+Scholarship Finder does not rely on a static offline corpus; instead, it queries 27 live web sources defined in \texttt{agent/config.py} (Table~\ref{tab:sources}). Eleven sources are fixed institutional URLs. Sixteen are Google Search queries executed via the Serper API (\url{https://google.serper.dev/search}), each retrieving up to $k_{\mathrm{search}} = 2$ organic results, yielding at most $11 + 16 \times 2 = 43$ HTTP fetch attempts per cycle.
+
+\begin{table}[htbp]
+\caption{Composition of the 27 configured sources}
+\label{tab:sources}
+\centering
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Lr@{}}
+\toprule
+Source category & Count \\
+\midrule
+Fixed open-source \& fellowship pages (MLH, GSoC, LFX, Outreachy) & 4 \\
+Fixed university/lab research pages (MITACS, DAAD, CERN, ETH, EPFL, Caltech, KAUST) & 7 \\
+\midrule
+Search queries: general CS, SWE, and AI/ML internships & 5 \\
+Search queries: research \& summer programs & 4 \\
+Search queries: specialized tracks (cyber, data, cloud, open source) & 4 \\
+Search queries: funded scholarships, STEM fellowships, Europe/Asia & 3 \\
+\midrule
+Total configured sources (max.\ 43 pages/run) & 27 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Live evaluation snapshot (December 29, 2026)}
+We executed a full live run of the baseline agent on December~29, 2026 using the repository's default candidate profile (5th-semester Computer Science undergraduate, Pakistani national, FAST-NUCES, primarily interested in AI/ML). All fetch attempts, status codes, API responses, retries, filtering decisions, deduplication skips, and SMTP logs were captured. The run started with a pre-existing \texttt{data/seen.json} containing 44 SHA-256 hashes.
+
+\subsection{Student profile schema for multi-student runs}
+Each student record in \texttt{data/students.json} captures 11 fields: \texttt{name}, \texttt{email}, \texttt{nationality}, \texttt{university}, \texttt{degree\_level}, \texttt{semester}, \texttt{major}, \texttt{interests}, \texttt{seeking}, \texttt{notes}, and \texttt{active}. Rosters can be entered through a web modal or bulk-imported from CSV/JSON using alias matching across common column headers.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{System architecture}
+Fig.~\ref{fig:arch} presents the five-layer architecture of the upgraded platform: the browser UI, the zero-dependency \texttt{ThreadingHTTPServer} control plane and scheduler, the atomic JSON persistence layer, the core discovery, evaluation, and notification pipeline, and the external services. Orange headers mark components fixed or introduced by this work.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\scriptsize,
+  % Two-tone modern architectural cards
+  card/.style={
+    rectangle split, rectangle split parts=2,
+    draw=#1, line width=0.8pt, rounded corners=3pt,
+    align=center, inner sep=3.2pt,
+    rectangle split part fill={#1,white},
+    minimum width=2.85cm
+  },
+  cardWide/.style={card=#1, minimum width=3.25cm},
+  extcard/.style={
+    rectangle split, rectangle split parts=2,
+    draw=slateDark, dashed, line width=0.75pt, rounded corners=3pt,
+    align=center, inner sep=3pt,
+    rectangle split part fill={slateDark,slateBg},
+    minimum width=2.75cm
+  },
+  db/.style={
+    cylinder, shape border rotate=90, aspect=0.22,
+    draw=tealDark, line width=0.8pt, fill=tealSoft,
+    align=center, font=\scriptsize,
+    minimum width=2.55cm, minimum height=1.2cm, inner sep=2pt
+  },
+  dbChg/.style={db, draw=amberDark, fill=amberSoft, line width=0.95pt},
+  gate/.style={
+    diamond, aspect=1.75, draw=navyDark, line width=0.95pt,
+    fill=navySoft, align=center, font=\scriptsize\bfseries, inner sep=1.5pt
+  },
+  rejbox/.style={
+    rectangle, rounded corners=3pt, draw=redDark, line width=0.75pt,
+    fill=redSoft, align=center, font=\scriptsize, inner sep=3pt, minimum width=2.2cm
+  },
+  zone/.style={
+    draw=slateLine, line width=0.8pt, rounded corners=6pt, fill=slateBg
+  },
+  zonePipe/.style={
+    draw=navyDark!45, line width=0.9pt, rounded corners=6pt, fill=navySoft!45
+  },
+  zoneExt/.style={
+    draw=slateDark!60, dashed, line width=0.8pt, rounded corners=6pt, fill=gray!5
+  },
+  ztit/.style={
+    font=\scriptsize\bfseries, text=white, fill=#1,
+    rounded corners=2pt, inner xsep=6pt, inner ysep=2pt, anchor=west
+  },
+  hdr/.style={font=\scriptsize\bfseries, text=white},
+  flow/.style={-{Stealth[length=2.1mm,width=1.5mm]}, thick, draw=navyDark},
+  flowO/.style={-{Stealth[length=2.1mm,width=1.5mm]}, thick, draw=amberDark},
+  flowT/.style={-{Stealth[length=2.1mm,width=1.5mm]}, semithick, draw=tealDark},
+  flowR/.style={-{Stealth[length=2.0mm,width=1.4mm]}, semithick, draw=redDark},
+  flowE/.style={-{Stealth[length=2.0mm,width=1.4mm]}, semithick, draw=slateDark, dashed},
+  both/.style={{Stealth[length=2.0mm,width=1.4mm]}-{Stealth[length=2.0mm,width=1.4mm]}, semithick, draw=slateDark},
+  tag/.style={font=\tiny\bfseries, text=slateDark, fill=white, rounded corners=1.5pt, inner sep=1.2pt}
+]
+
+% ==================== ZONE A: CLIENT BROWSER (TOP LEFT) ====================
+\node[draw=amberDark, line width=0.9pt, rounded corners=3.5pt, fill=white,
+      minimum width=3.35cm, minimum height=2.15cm] (browser) at (0,3.85) {};
+% Browser chrome bar
+\fill[amberDark, rounded corners=2pt] ([yshift=-0.42cm]browser.north west) rectangle (browser.north east);
+\fill[white] ([xshift=3.5pt,yshift=-6pt]browser.north west) circle (1.6pt);
+\fill[white!80] ([xshift=8.5pt,yshift=-6pt]browser.north west) circle (1.6pt);
+\fill[white!60] ([xshift=13.5pt,yshift=-6pt]browser.north west) circle (1.6pt);
+\node[font=\tiny\ttfamily, text=white, anchor=east] at ([xshift=-3.5pt,yshift=-6pt]browser.north east) {127.0.0.1:8000};
+% Mini UI tabs inside browser
+\node[font=\scriptsize\bfseries, text=amberDark, anchor=north] at ([yshift=-0.50cm]browser.north) {Dashboard UI (\texttt{web/static/})};
+\node[draw=slateLine, fill=slateBg, rounded corners=1.5pt, font=\tiny, minimum width=1.42cm, inner sep=2pt] (t1) at (-0.75,3.72) {Overview / Logs};
+\node[draw=slateLine, fill=slateBg, rounded corners=1.5pt, font=\tiny, minimum width=1.42cm, inner sep=2pt] (t2) at (0.75,3.72)  {Students CSV};
+\node[draw=slateLine, fill=slateBg, rounded corners=1.5pt, font=\tiny, minimum width=1.42cm, inner sep=2pt] (t3) at (-0.75,3.30) {Results / Audit};
+\node[draw=slateLine, fill=slateBg, rounded corners=1.5pt, font=\tiny, minimum width=1.42cm, inner sep=2pt] (t4) at (0.75,3.30)  {Auto Schedule};
+\node[draw=tealDark!60, fill=tealSoft, rounded corners=1.5pt, font=\tiny, minimum width=2.92cm, inner sep=1.8pt] (t5) at (0,2.93) {Env Health (readiness only)};
+
+% ==================== ZONE B: CONTROL PLANE (LEFT) ====================
+\node[cardWide=amberDark] (api) at (0,1.20)
+  {\textcolor{white}{\textbf{REST API Gateway}} \nodepart{second} \texttt{ThreadingHTTPServer}\\{\tiny /run /stop /students /upload /schedule}};
+\node[cardWide=amberDark] (runner) at (0,-0.45)
+  {\textcolor{white}{\textbf{AgentRunner Thread}} \nodepart{second} mutex lock $\cdot$ 150-line buffer\\{\tiny \texttt{cancel\_event} pre-email abort}};
+\node[cardWide=amberDark] (sched) at (0,-2.10)
+  {\textcolor{white}{\textbf{Scheduler Daemon}} \nodepart{second} 20\,s poll $\cdot$ 5 repeat modes\\{\tiny min / hr / daily / days / weekly}};
+\node[cardWide=amberDark] (prof) at (0,-3.70)
+  {\textcolor{white}{\textbf{Profile Builder}} \nodepart{second} CSV/JSON alias mapper\\{\tiny per-student prompt generator}};
+
+% ==================== ZONE C: CORE PIPELINE (CENTER, SNAKE FLOW) ====================
+% Top row: 1 -> 2 -> 3
+\node[card=navyDark] (src) at (5.65,2.55)
+  {\textcolor{white}{\textbf{1. Source Collector}} \nodepart{second} 11 fixed URLs +\\16 Serper queries ($k{=}2$)};
+\node[card=amberDark] (fetch) at (9.35,2.55)
+  {\textcolor{white}{\textbf{2. Fetch \& Dedup}} \nodepart{second} BS4 strip $\cdot$ 10k-char cap\\\texttt{seen\_urls} set (15\,s)};
+\node[card=amberDark] (llm) at (13.15,2.55)
+  {\textcolor{white}{\textbf{3. LLM Screening}} \nodepart{second} Gemini 3.5 Flash-Lite\\$T{=}0.0$ $\cdot$ 5\,s sleep};
+
+% Bottom row: 5 <- 4 <- diamond
+\node[gate] (gate) at (13.15,-0.55) {4-Gate\\Pass?};
+\node[rejbox] (rej) at (13.15,-2.55) {\textbf{Rejected Log}\\{\tiny ineligible / expired / irrel.}};
+\node[card=amberDark] (dedup) at (9.35,-0.55)
+  {\textcolor{white}{\textbf{4. Hash Check}} \nodepart{second} SHA-256(\texttt{norm(url)})\\isolated per student};
+\node[card=amberDark] (mail) at (5.65,-0.55)
+  {\textcolor{white}{\textbf{5. Digest Dispatch}} \nodepart{second} Urgent / Other format\\console preview + send};
+
+% Subtle gate criteria callout beside diamond
+\node[draw=navyDark!35, fill=white, rounded corners=2pt, font=\tiny, align=left, inner sep=2.5pt] (gnotes) at (13.15,0.70)
+  {\textbf{Gates:} \texttt{relevant} $\land$ \texttt{eligible}\\$\land$ \texttt{!expired} $\land$ \texttt{legit$\neq$low}};
+
+% ==================== ZONE D: EXTERNAL SERVICES (RIGHT) ====================
+\node[extcard] (serp) at (17.55,4.15)
+  {\textcolor{white}{\textbf{Serper Search API}} \nodepart{second} \tiny \texttt{google.serper.dev}\\16 queries/run};
+\node[extcard] (web) at (17.55,2.55)
+  {\textcolor{white}{\textbf{Target Web Hosts}} \nodepart{second} \tiny universities, labs,\\open-source \& blogs};
+\node[extcard] (gem) at (17.55,0.95)
+  {\textcolor{white}{\textbf{Google Gemini API}} \nodepart{second} \tiny 20-field JSON\\free-tier endpoint};
+\node[extcard] (smtp) at (17.55,-0.65)
+  {\textcolor{white}{\textbf{Email Gateways}} \nodepart{second} \tiny SMTP TLS:587 / Brevo\\/ Resend REST};
+\node[extcard] (gha) at (17.55,-2.25)
+  {\textcolor{white}{\textbf{GitHub Actions}} \nodepart{second} \tiny optional \texttt{daily-run.yml}\\headless cron};
+
+% ==================== ZONE E: PERSISTENCE CYLINDERS (BOTTOM) ====================
+\node[db]    (env)  at (1.50,-5.85) {\textbf{.env}\\{\tiny API \& SMTP keys}};
+\node[db]    (stu)  at (5.20,-5.85) {\textbf{students.json}\\{\tiny 11-field profiles}};
+\node[db]    (sch)  at (8.90,-5.85) {\textbf{schedule.json}\\{\tiny mode, \texttt{next\_run\_at}}};
+\node[dbChg] (seen) at (12.60,-5.85) {\textbf{seen\_by\_student}\\{\tiny per-student SHA-256}};
+\node[db]    (res)  at (16.30,-5.85) {\textbf{results.json}\\{\tiny last 30 runs + audit}};
+
+% ==================== BACKGROUND ZONE PANELS ====================
+\begin{scope}[on background layer]
+  \node[zone, fit=(api)(runner)(sched)(prof), inner xsep=7pt, inner ysep=10pt, yshift=3pt] (ZCTRL) {};
+  \node[zonePipe, fit=(src)(fetch)(llm)(gate)(dedup)(mail)(rej)(gnotes), inner xsep=10pt, inner ysep=14pt, yshift=5pt] (ZPIPE) {};
+  \node[zoneExt, fit=(serp)(web)(gem)(smtp)(gha), inner xsep=8pt, inner ysep=10pt, yshift=4pt] (ZEXT) {};
+  \node[zone, draw=tealDark!55, fill=tealSoft!30, fit=(env)(stu)(sch)(seen)(res), inner xsep=12pt, inner ysep=10pt, yshift=2pt] (ZDB) {};
+\end{scope}
+
+% Zone Header Ribbons
+\node[ztit=amberDark] at ([xshift=6pt,yshift=1pt]ZCTRL.north west) {Control Plane (\texttt{web/server.py})};
+\node[ztit=navyDark]  at ([xshift=8pt,yshift=1pt]ZPIPE.north west) {Core Discovery, Screening \& Notification Pipeline (\texttt{agent/})};
+\node[ztit=slateDark] at ([xshift=6pt,yshift=1pt]ZEXT.north west)  {External APIs \& Cloud};
+\node[ztit=tealDark]  at ([xshift=8pt,yshift=1pt]ZDB.north west)   {Persistent Atomic JSON Storage \& Secrets (\texttt{data/})};
+
+% ==================== CONNECTORS (CLEAN ORTHOGONAL ROUTING) ====================
+% Browser <-> API
+\draw[both, draw=amberDark, thick] (browser.south) -- node[tag, right] {HTTP / 2.5\,s poll} (api.north);
+
+% Control Plane internal
+\draw[flowO] (api.south) -- (runner.north);
+\draw[flowO] (sched.north) -- node[tag, right] {auto fire} (runner.south);
+
+% Control Plane -> Pipeline
+\draw[flowO] (runner.east) -- ++(0.95,0) |- node[tag, pos=0.75, above] {start / cancel} (src.west);
+\draw[flowO] (prof.east) -- ++(1.10,0) |- node[tag, pos=0.52, above] {profile prompt} (11.15,1.25) -| (llm.south west);
+
+% Pipeline snake flow (1 -> 2 -> 3 -> diamond -> 4 -> 5)
+\draw[flow]  (src.east)   -- node[tag, above] {URLs} (fetch.west);
+\draw[flow]  (fetch.east) -- node[tag, above] {text} (llm.west);
+\draw[flow]  (llm.south)  -- (gnotes.north);
+\draw[flow]  (gnotes.south) -- (gate.north);
+\draw[flowO] (gate.west)  -- node[tag, above] {Pass} (dedup.east);
+\draw[flowR] (gate.south) -- node[tag, right] {Fail} (rej.north);
+\draw[flowO] (dedup.west) -- node[tag, above] {New} (mail.east);
+
+% Retry loop on LLM (clean compact upper arc)
+\draw[flowO, dashed] ([xshift=6mm]llm.north) to[out=60,in=120,looseness=1.45] node[tag, above] {503 / JSON retry ($\le$3$\times$, 30\,s)} ([xshift=-6mm]llm.north);
+
+% Pipeline -> External (routed cleanly without crossing cards)
+\draw[flowE] (src.north)   -- ++(0,1.45) -| node[tag, pos=0.25, above] {HTTPS POST} (15.55,4.15) -- (serp.west);
+\draw[flowE] (fetch.north) -- ++(0,0.95) -| node[tag, pos=0.25, above] {HTTP GET} (15.20,2.55) -- (web.west);
+\draw[flowE] (llm.east)    -- ++(0.65,0) |- node[tag, pos=0.72, above] {HTTPS / SDK} (gem.west);
+\draw[flowE] (mail.south)  -- ++(0,-2.65) -| node[tag, pos=0.22, below] {TLS:587 / REST} (15.70,-0.65) -- (smtp.west);
+
+% Persistence connections (clean vertical channels above ZDB)
+\draw[flowT, dashed] (env.north) -- ++(0,0.35) -| ([xshift=-5.5mm]ZCTRL.west) |- (api.west);
+\draw[flowT] (stu.north)  -- ++(0,0.45) -| ([xshift=-3mm]prof.south) -- (prof.south);
+\draw[flowT] (sch.north)  -- ++(0,0.68) -| ([xshift=4mm]sched.south) -- (sched.south);
+\draw[flowT] (seen.north) -- ++(0,0.92) -| (dedup.south);
+\draw[flowT] (res.north)  -- ++(0,1.15) -| (rej.south);
+\draw[flowE] (gha.south)  -- ++(0,-0.55) -| ([xshift=7mm]seen.north);
+
+% ==================== LEGEND STRIP ====================
+\node[draw=slateLine, fill=white, rounded corners=3pt, inner sep=4pt, font=\scriptsize] (leg) at (9.0,-7.35) {%
+  \tikz\draw[fill=navyDark, draw=navyDark, rounded corners=1pt] (0,0) rectangle (0.35,0.18);~Core existing\quad
+  \tikz\draw[fill=amberDark, draw=amberDark, rounded corners=1pt] (0,0) rectangle (0.35,0.18);~Added / revised\quad
+  \tikz\draw[fill=tealSoft, draw=tealDark, thick] (0,0) rectangle (0.35,0.18);~JSON store / secrets\quad
+  \tikz\draw[fill=slateBg, draw=slateDark, dashed] (0,0) rectangle (0.35,0.18);~External service\quad
+  \tikz\draw[fill=redSoft, draw=redDark] (0,0) rectangle (0.35,0.18);~Rejection audit\quad
+  \tikz\draw[flowO, dashed] (0,0.09) -- (0.45,0.09);~Retry / async%
+};
+
+\end{tikzpicture}%
+}
+\caption{Five-layer architecture of the upgraded Scholarship Finder platform, combining a mock browser client and control plane (left), a snake-flow discovery and LLM screening pipeline with a 4-gate decision diamond and retry loop (center), external APIs and web hosts (right), and atomic JSON database cylinders (bottom).}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{HTML acquisition and text normalization}
+Each candidate URL is retrieved with Python \texttt{requests} using a desktop \texttt{User-Agent} header and a 15-second timeout. BeautifulSoup removes \texttt{script}, \texttt{style}, \texttt{noscript}, \texttt{header}, \texttt{footer}, \texttt{nav}, and \texttt{aside} elements, joins the residual text, and truncates it to 10,000 characters. In the revised \texttt{run\_searches}, normalized URLs (whitespace trimmed, trailing slash stripped) are tracked in a per-run \texttt{seen\_urls} set, so overlapping queries never evaluate the same URL twice.
+
+\subsection{LLM eligibility screening and four-gate decision rule}
+Every unique candidate page $d$ is evaluated against a student profile $p$ using \texttt{gemini-3.5-flash-lite} via the \texttt{google-genai} SDK with temperature $T = 0.0$. Today's ISO date is injected so the model can detect expired deadlines. The model returns a 20-field JSON object $E(d,p)$ containing boolean flags, categorical ratings, and extracted metadata. A candidate passes if and only if all four gates hold:
+\begin{equation}
+\begin{aligned}
+\mathrm{Pass}(d,p) =\;& E.\mathrm{relevant} \land E.\mathrm{eligible} \\
+&\land \neg E.\mathrm{deadline\_passed} \\
+&\land \big(E.\mathrm{legitimacy} \neq \text{``low''}\big).
+\end{aligned}
+\label{eq:gate}
+\end{equation}
+To respect free-tier rate limits, the runner sleeps 5~seconds between calls and performs up to 3 attempts with a 30-second backoff on transient HTTP~503 or JSON parsing failures.
+
+\subsection{Deduplication fix and per-student hashing}
+The original module \texttt{agent/memory.py} computed deduplication keys as
+\begin{equation}
+h_{\mathrm{orig}}(d) = \mathrm{SHA256}\!\left(\mathrm{norm}(u_d) \,\|\, \text{``|''} \,\|\, \mathrm{source}_d\right).
+\label{eq:horig}
+\end{equation}
+Whenever the same URL appeared under two queries, $\mathrm{source}_d$ differed, producing two hashes and duplicate cards. The revised store \texttt{web/store.py} hashes the normalized URL alone, scoped per student $s$:
+\begin{equation}
+h_{\mathrm{rev}}(d) = \mathrm{SHA256}\!\left(\mathrm{norm}(u_d)\right),
+\label{eq:hrev}
+\end{equation}
+and suppresses $d$ if $h_{\mathrm{rev}}(d) \in S_s$, the persisted set in \texttt{data/seen\_by\_student.json}. Each student thus receives a given URL at most once unless that history is reset.
+
+\subsection{Multi-student orchestration, cancellation safety, and scheduling}
+Algorithm~\ref{alg:pipeline} formalizes the revised loop. The 27 sources are fetched \emph{once} per run and shared across all selected students, minimizing latency and Serper consumption (16 queries per run regardless of roster size; 2,500 starter credits support about 156 runs). If a user triggers \textbf{Stop Run}, a shared \texttt{cancel\_event} halts work at 1-second sleep granularity and exits \emph{before} updating seen hashes or sending email.
+
+\begin{algorithm}[htbp]
+\caption{Multi-student screening with shared scraping}
+\label{alg:pipeline}
+\footnotesize
+\begin{algorithmic}[1]
+\Function{RunPipeline}{sources, $P$, send, cancel}
+  \State $U \gets \emptyset$, $C \gets []$
+  \For{each source $q$ in sources}
+    \If{cancel is set} \Return \textsc{Cancelled} \EndIf
+    \State $R \gets$ fixed URL or Serper results for $q$
+    \For{each URL $u \in R$}
+      \If{$\mathrm{norm}(u) \notin U$}
+        \State $t \gets$ \Call{FetchAndStrip}{$u$, 10000}
+        \If{$t \neq \bot$}
+          \State add $\mathrm{norm}(u)$ to $U$; append $(u,t)$ to $C$
+        \EndIf
+      \EndIf
+    \EndFor
+  \EndFor
+  \For{each student $s \in P$}
+    \State $F \gets []$, $J \gets []$
+    \For{each candidate $d \in C$}
+      \If{cancel is set} \Return \textsc{Cancelled} \EndIf
+      \State wait 5\,s; evaluate $E(d,s)$ ($\leq 3$ attempts)
+      \If{$\mathrm{Pass}(d,s)$} append $(d,E)$ to $F$
+      \Else\ append $(d,\text{reason})$ to $J$
+      \EndIf
+    \EndFor
+    \State $N \gets$ \Call{FilterNewByHash}{$s$, $F$}
+    \If{send \textbf{and} $|N|>0$ \textbf{and} $s$ has email}
+      \State \Call{SendDigest}{$N$, $s$}
+    \EndIf
+    \State save $(F,J)$ to results store
+  \EndFor
+  \State \Return \textsc{Completed}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+The backend uses Python's built-in \texttt{ThreadingHTTPServer} with no third-party web dependencies. A daemon thread wakes every 20~seconds to check \texttt{data/schedule.json}, supporting five repeat modes (minutes, hours, daily, days, and weekly), Pause/Resume, and automatic inclusion of newly added active students when the \texttt{student\_ids} filter is empty.
+
+\section{Evaluation Setup}
+\label{sec:eval}
+
+We evaluate the system along four operational dimensions measured from the December~29, 2026 live execution and automated unit/API tests:
+\begin{enumerate}
+  \item \textbf{Fetch reliability:} successful fetches versus HTTP~403 blocks and timeouts across all 43 attempted URLs.
+  \item \textbf{Redundancy reduction:} duplicate URLs evaluated under the baseline versus the deduplicated pipeline, plus duplicate entries in digests.
+  \item \textbf{Screening selectivity:} distribution of passed and rejected candidates across the four gates, transient API failures, and runtime.
+  \item \textbf{Control plane verification:} REST endpoints, static asset serving, and schedule date calculations.
+\end{enumerate}
+
+We do \emph{not} report precision or recall because no hand-annotated ground truth exists for these pages; Section~\ref{sec:discussion} states that limitation.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Live fetch and screening funnel}
+Table~\ref{tab:funnel} and Fig.~\ref{fig:funnel} summarize the live run (runtime 17~min~1~s, exit code 0). Of 43 fetch attempts, 32 pages (74.4\%) were retrieved and 11 (25.6\%) failed: 9 returned HTTP~403 (Indeed: 5; ZipRecruiter, ScholarshipInfoCenter, BachelorsPortal, ScholarshipTab: 1 each), and 2 timed out (\texttt{www.daad.de} and \texttt{www.fib.upc.edu}). All 32 retrieved pages were evaluated, with 2 transient HTTP~503 responses and 5 retry pauses, after which all produced valid JSON.
+
+\begin{table}[htbp]
+\caption{Live baseline run funnel (December 29, 2026)}
+\label{tab:funnel}
+\centering
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
+\toprule
+Pipeline stage & Count & Share \\
+\midrule
+Configured sources (11 fixed + 16 queries) & 27 & --- \\
+Total HTTP fetch attempts & 43 & 100.0\% \\
+\quad Failed: HTTP 403 (anti-bot) & 9 & 20.9\% \\
+\quad Failed: timeout (15~s) & 2 & 4.7\% \\
+\quad Succeeded: HTML retrieved & 32 & 74.4\% \\
+\midrule
+Unique URLs among retrieved pages & 28 & 87.5\% \\
+Duplicate URLs fetched redundantly & 4 & 12.5\% \\
+\midrule
+Passed all 4 gates & 17 & 53.1\% \\
+Rejected & 15 & 46.9\% \\
+\quad Ineligible & 12 & 37.5\% \\
+\quad Expired deadline & 2 & 6.3\% \\
+\quad Irrelevant & 1 & 3.1\% \\
+\quad Low legitimacy & 0 & 0.0\% \\
+\midrule
+Skipped as already seen & 13 & --- \\
+Emailed (incl.\ 1 duplicate) & 4 & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=11pt, width=\columnwidth, height=5.2cm,
+  ymin=0, ymax=50,
+  symbolic x coords={Attempts,Fetched,Unique,Passed,Seen,Emailed},
+  xtick=data,
+  ylabel={Pages / items},
+  ylabel style={font=\footnotesize},
+  tick label style={font=\footnotesize},
+  x tick label style={font=\scriptsize, rotate=30, anchor=north east},
+  enlarge x limits=0.12,
+  nodes near coords,
+  every node near coord/.append style={font=\scriptsize}]
+\addplot[draw=onLine, fill=runA] coordinates {(Attempts,43) (Fetched,32) (Unique,28) (Passed,17) (Seen,13) (Emailed,4)};
+\end{axis}
+\end{tikzpicture}
+\caption{Pipeline volume during the live run, from 43 fetch attempts to 4 emailed notifications (one a duplicate URL).}
+\label{fig:funnel}
+\end{figure}
+
+Fig.~\ref{fig:rejections} breaks down the 15 rejections and 11 fetch failures. Ineligibility accounted for 80.0\% of rejections (12/15), typically reflecting U.S.-only work authorization (e.g., Handshake, SimplifyJobs, \texttt{speedyapply} SWE list), graduate-only ML internships, or missed deadlines stated in prose (CISPA). Two programs were rejected by the \texttt{deadline\_passed} gate: MITACS Globalink (2026-09-24) and INSAIT SURF~2026 (2026-03-08).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=12pt, width=\columnwidth, height=5.2cm,
+  ymin=0, ymax=15,
+  symbolic x coords={Ineligible,Expired,Irrelevant,LowLegit,HTTP403,Timeout},
+  xtick=data,
+  ylabel={Count},
+  ylabel style={font=\footnotesize},
+  tick label style={font=\footnotesize},
+  x tick label style={font=\scriptsize, rotate=30, anchor=north east},
+  enlarge x limits=0.12,
+  nodes near coords,
+  every node near coord/.append style={font=\scriptsize}]
+\addplot[draw=chgLine, fill=runAtwo] coordinates {(Ineligible,12) (Expired,2) (Irrelevant,1) (LowLegit,0) (HTTP403,9) (Timeout,2)};
+\end{axis}
+\end{tikzpicture}
+\caption{LLM rejections (15) and HTTP fetch failures (11) in the live run.}
+\label{fig:rejections}
+\end{figure}
+
+\subsection{Duplicate URLs and emailed output audit}
+Four URLs were evaluated twice: ETH Zurich's Summer Research Fellowship, CISPA's internship portal, the \texttt{speedyapply} SWE jobs list on GitHub, and a Mindship Global post on the Max Planck CS Research Internship. Table~\ref{tab:emailed} lists the four items delivered via Gmail SMTP. Entries 3 and 4 share the same URL, exposing the hashing defect in user-facing output.
+
+\begin{table}[htbp]
+\caption{Opportunities emailed during the baseline run}
+\label{tab:emailed}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\columnwidth}{@{}cLP{2.1cm}P{1.3cm}c@{}}
+\toprule
+\# & Program name & Organization & Deadline & Trust \\
+\midrule
+1 & Global Internship Program & HENNGE & Not spec. & High \\
+2 & Int'l Student Research Internship & WashU McKelvey & 2027-01-18 & High \\
+3 & Max Planck CS Research Internship & MPI-INF / MPI-SWS & Not spec. & High \\
+4 & Max Planck CS Research Int.\ 2027$^{\dagger}$ & MPI-INF / MPI-SWS & Not spec. & High \\
+\bottomrule
+\multicolumn{5}{@{}l}{$^{\dagger}$Exact URL duplicate of entry 3.}
+\end{tabularx}
+\end{table}
+
+\subsection{Comparison of baseline vs.\ revised behavior}
+Table~\ref{tab:compare} summarizes the structural and operational differences.
+
+\begin{table}[htbp]
+\caption{Baseline CLI versus upgraded platform}
+\label{tab:compare}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\columnwidth}{@{}P{2.4cm}LL@{}}
+\toprule
+Dimension & Baseline CLI & Upgraded platform \\
+\midrule
+URL deduplication & None (4/32 dups) & Per-run set (0 dups) \\
+Seen-hash key & URL and source name & Normalized URL per student \\
+Recipient email & Hardcoded & Env / per student \\
+Candidate profiles & 1 static string & Multiple (CSV/JSON) \\
+Result persistence & Terminal output only & \texttt{results.json} \\
+Rejection audit & Lost after exit & Saved with reasons \\
+Stop-run safety & Partial emails possible & Aborts before email \\
+Auto-scheduling & Daily GH Actions only & Five repeat modes \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Dashboard API and scheduler verification}
+Smoke tests against a local server confirmed HTTP~200 responses and expected schemas for the settings, template, static asset, student creation, CSV upload, and schedule update endpoints. Table~\ref{tab:schedtest} shows \texttt{compute\_next\_run} outputs from the reference time 2026-12-29T12:00.
+
+\begin{table}[htbp]
+\caption{Verification of \texttt{compute\_next\_run}}
+\label{tab:schedtest}
+\centering
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}lLl@{}}
+\toprule
+Mode & Configuration & Next run \\
+\midrule
+minutes & interval 30 & 2026-12-29 12:30 \\
+hours & interval 6 & 2026-12-29 18:00 \\
+daily (past) & time 09:00 & 2026-12-30 09:00 \\
+daily (future) & time 18:00 & 2026-12-29 18:00 \\
+days & interval 3, time 09:00 & 2027-01-01 09:00 \\
+weekly & Friday, time 10:30 & 2027-01-01 10:30 \\
+paused & enabled = False & None \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Why static HTML scraping loses a quarter of candidates}
+The largest operational loss was access failure rather than LLM error. Nine of 43 fetches (20.9\%) returned HTTP~403, affecting all five Indeed results plus ZipRecruiter and three scholarship aggregators. The only other failures were two timeouts. Curating direct official URLs and excluding consistently blocked domains from search queries should improve yield more than prompt tuning, without circumventing any site's access controls \cite{rfc9309}.
+
+\subsection{False-positive risks in legitimacy scoring}
+No listing was rejected as \texttt{low} legitimacy, yet Gemini rated both entries from the aggregator blog \texttt{mindshipglobal.com} as High trust, apparently conflating the host institution's prestige with the webpage's authority. Similarly, the \texttt{speedyapply} AI jobs list passed while the closely related SWE list was rejected as predominantly U.S.-based. These boundary cases call for calibration checks, consistent with concerns about LLM judges \cite{zheng2023}.
+
+\subsection{Security and operational considerations}
+Credentials are isolated in a git-ignored \texttt{.env} file and never returned by \texttt{/api/settings}. Because scraped text is untrusted, indirect prompt injection \cite{greshake2023} remains a risk: a malicious page could try to steer its own eligibility or legitimacy verdict. Disabling function calling limits the impact but does not prevent manipulated outputs. The in-process scheduler requires the server to stay running; GitHub Actions or OS-level scheduling can cover unattended execution. Since free-tier inputs may be used to improve provider models, only public pages and non-sensitive profile summaries should be submitted.
+
+\subsection{Threats to validity}
+First, the metrics come from a single run; rankings, availability, and error rates fluctuate daily. Second, there is no double-annotated gold set, so we report attrition and rejection counts rather than precision, recall, or Cohen's $\kappa$ \cite{cohen1960}. Third, truncation and the lack of subpage crawling mean restrictions on separate eligibility pages can be missed.
+
+\section{Conclusion and Future Work}
+This paper examined Scholarship Finder, an LLM-assisted opportunity discovery and eligibility screening pipeline. Auditing a real run (43 fetch attempts, 32 retrieved pages, 17 eligible, 15 rejected, 4 emailed) revealed 12.5\% wasted duplicate evaluations, a duplicate email bug, hardcoded single-user routing, ephemeral outputs, and a 20.9\% HTTP~403 block rate. The upgraded architecture removes URL duplication within runs and per student, supports multi-student uploads and delivery, persists full audit logs, ensures cancellation safety, and provides a web dashboard with flexible scheduling.
+
+In future work, we plan to: (1) build a double-annotated benchmark of at least 100 student--opportunity pairs and report precision, recall, F1, and Cohen's $\kappa$; (2) test self-consistency voting \cite{wang2023} and domain-level trust checks; (3) exclude consistently blocked domains and add targeted fetching of eligibility and application subpages; and (4) provide a headless deployment option for reliable multi-student schedules.
+
+\begin{thebibliography}{00}
+\bibitem{brown2020} T. B. Brown \textit{et al.}, ``Language models are few-shot learners,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 33, 2020, pp. 1877--1901.
+\bibitem{wei2022} J. Wei \textit{et al.}, ``Chain-of-thought prompting elicits reasoning in large language models,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 35, 2022, pp. 24824--24837.
+\bibitem{kojima2022} T. Kojima, S. S. Gu, M. Reid, Y. Matsuo, and Y. Iwasawa, ``Large language models are zero-shot reasoners,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 35, 2022, pp. 22199--22213.
+\bibitem{yao2023} S. Yao \textit{et al.}, ``ReAct: Synergizing reasoning and acting in language models,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2023.
+\bibitem{schick2023} T. Schick \textit{et al.}, ``Toolformer: Language models can teach themselves to use tools,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 36, 2023, pp. 68539--68551.
+\bibitem{zhou2024} S. Zhou \textit{et al.}, ``WebArena: A realistic web environment for building autonomous agents,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2024.
+\bibitem{lewis2020} P. Lewis \textit{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 33, 2020, pp. 9459--9474.
+\bibitem{nakano2021} R. Nakano \textit{et al.}, ``WebGPT: Browser-assisted question-answering with human feedback,'' \textit{arXiv:2112.09332}, 2021.
+\bibitem{deng2023} X. Deng \textit{et al.}, ``Mind2Web: Towards a generalist agent for the web,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 36, 2023, pp. 28091--28114.
+\bibitem{greshake2023} K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, and M. Fritz, ``Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection,'' in \textit{Proc. 16th ACM Workshop Artif. Intell. Secur. (AISec)}, 2023, pp. 79--90.
+\bibitem{zheng2023} L. Zheng \textit{et al.}, ``Judging LLM-as-a-judge with MT-Bench and Chatbot Arena,'' in \textit{Adv. Neural Inf. Process. Syst.}, vol. 36, 2023, pp. 46595--46623.
+\bibitem{ji2023} Z. Ji \textit{et al.}, ``Survey of hallucination in natural language generation,'' \textit{ACM Comput. Surv.}, vol. 55, no. 12, Art. no. 248, 2023.
+\bibitem{wang2023} X. Wang \textit{et al.}, ``Self-consistency improves chain of thought reasoning in language models,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2023.
+\bibitem{deruijt2021} C. de Ruijt and S. Bhulai, ``Job recommender systems: A review,'' \textit{arXiv:2111.13576}, 2021.
+\bibitem{wu2024} L. Wu \textit{et al.}, ``A survey on large language models for recommendation,'' \textit{World Wide Web}, vol. 27, Art. no. 60, 2024.
+\bibitem{kushmerick1997} N. Kushmerick, D. S. Weld, and R. B. Doorenbos, ``Wrapper induction for information extraction,'' in \textit{Proc. 15th Int. Joint Conf. Artif. Intell. (IJCAI)}, 1997, pp. 729--737.
+\bibitem{kohlschutter2010} C. Kohlsch\"{u}tter, P. Fankhauser, and W. Nejdl, ``Boilerplate detection using shallow text features,'' in \textit{Proc. 3rd ACM Int. Conf. Web Search Data Mining (WSDM)}, 2010, pp. 441--450.
+\bibitem{olston2010} C. Olston and M. Najork, ``Web crawling,'' \textit{Found. Trends Inf. Retr.}, vol. 4, no. 3, pp. 175--246, 2010.
+\bibitem{rfc9309} M. Koster, G. Illyes, H. Zeller, and L. Sassman, ``Robots exclusion protocol,'' RFC 9309, Sep. 2022.
+\bibitem{broder1997} A. Z. Broder, ``On the resemblance and containment of documents,'' in \textit{Proc. Compression and Complexity of Sequences}, 1997, pp. 21--29.
+\bibitem{charikar2002} M. S. Charikar, ``Similarity estimation techniques from rounding algorithms,'' in \textit{Proc. 34th ACM Symp. Theory Comput. (STOC)}, 2002, pp. 380--388.
+\bibitem{manku2007} G. S. Manku, A. Jain, and A. Das Sarma, ``Detecting near-duplicates for web crawling,'' in \textit{Proc. 16th Int. Conf. World Wide Web (WWW)}, 2007, pp. 141--150.
+\bibitem{bloom1970} B. H. Bloom, ``Space/time trade-offs in hash coding with allowable errors,'' \textit{Commun. ACM}, vol. 13, no. 7, pp. 422--426, 1970.
+\bibitem{fips180} National Institute of Standards and Technology, ``Secure hash standard (SHS),'' FIPS PUB 180-4, Aug. 2015.
+\bibitem{rfc3986} T. Berners-Lee, R. Fielding, and L. Masinter, ``Uniform resource identifier (URI): Generic syntax,'' RFC 3986, Jan. 2005.
+\bibitem{cohen1960} J. Cohen, ``A coefficient of agreement for nominal scales,'' \textit{Educ. Psychol. Meas.}, vol. 20, no. 1, pp. 37--46, 1960.
+\end{thebibliography}
+
+\end{document}

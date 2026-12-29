@@ -201,6 +201,9 @@ class AgentRunner:
                     student_label=s_name,
                 )
 
+                if self._cancel_event.is_set():
+                    break
+
                 new_opps, already_seen_count = store.filter_new_for_student(s_id, passed)
                 new_urls = {store.normalize_url(o.get("url", "")) for o in new_opps}
 

@@ -23,10 +23,14 @@ DAYS_OF_WEEK = [
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
 ]
 
+SCHEDULE_MODES = ["minutes", "hours", "daily", "days", "weekly"]
+
 DEFAULT_SCHEDULE = {
     "enabled": False,
-    "day_of_week": "monday",
-    "time": "09:00",
+    "mode": "weekly",        # minutes | hours | daily | days | weekly
+    "interval": 1,           # used for minutes, hours, days
+    "day_of_week": "monday", # used for weekly
+    "time": "09:00",         # used for daily, days, weekly
     "send_email": True,
     "student_ids": [],
     "last_run_at": None,
@@ -371,23 +375,51 @@ def save_run_result(record, max_runs=30):
 
 # ---------------- Weekly Schedule ----------------
 
+def _parse_time_hhmm(time_str):
+    try:
+        hour_s, min_s = str(time_str or "09:00").strip().split(":")
+        return max(0, min(23, int(hour_s))), max(0, min(59, int(min_s)))
+    except Exception:
+        return 9, 0
+
+
 def compute_next_run(schedule, now=None):
     if not schedule.get("enabled"):
         return None
     now = now or datetime.datetime.now()
+    mode = str(schedule.get("mode", "weekly")).strip().lower()
+    try:
+        interval = max(1, int(schedule.get("interval", 1)))
+    except Exception:
+        interval = 1
+
+    if mode == "minutes":
+        candidate = now + datetime.timedelta(minutes=interval)
+        return candidate.replace(microsecond=0).isoformat(timespec="seconds")
+
+    if mode == "hours":
+        candidate = now + datetime.timedelta(hours=interval)
+        return candidate.replace(microsecond=0).isoformat(timespec="seconds")
+
+    hour, minute = _parse_time_hhmm(schedule.get("time", "09:00"))
+
+    if mode == "daily":
+        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= now:
+            candidate += datetime.timedelta(days=1)
+        return candidate.isoformat(timespec="seconds")
+
+    if mode == "days":
+        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= now:
+            candidate += datetime.timedelta(days=interval)
+        return candidate.isoformat(timespec="seconds")
+
+    # default: weekly
     day_name = str(schedule.get("day_of_week", "monday")).strip().lower()
     if day_name not in DAYS_OF_WEEK:
         day_name = "monday"
     target_weekday = DAYS_OF_WEEK.index(day_name)
-
-    time_str = str(schedule.get("time", "09:00")).strip()
-    try:
-        hour_s, min_s = time_str.split(":")
-        hour = max(0, min(23, int(hour_s)))
-        minute = max(0, min(59, int(min_s)))
-    except Exception:
-        hour, minute = 9, 0
-
     days_ahead = (target_weekday - now.weekday()) % 7
     candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0) + datetime.timedelta(days=days_ahead)
     if candidate <= now:
@@ -400,6 +432,8 @@ def get_schedule():
     sched = DEFAULT_SCHEDULE.copy()
     if isinstance(raw, dict):
         sched.update(raw)
+    if sched.get("mode") not in SCHEDULE_MODES:
+        sched["mode"] = "weekly"
     if sched.get("enabled") and not sched.get("next_run_at"):
         sched["next_run_at"] = compute_next_run(sched)
     return sched
@@ -410,6 +444,16 @@ def update_schedule(updates):
         sched = get_schedule()
         if "enabled" in updates:
             sched["enabled"] = bool(updates["enabled"])
+        if "mode" in updates:
+            mode = str(updates["mode"]).strip().lower()
+            if mode not in SCHEDULE_MODES:
+                raise ValueError(f"Invalid mode: {mode}. Use one of {', '.join(SCHEDULE_MODES)}.")
+            sched["mode"] = mode
+        if "interval" in updates:
+            interval = int(updates["interval"])
+            if interval < 1 or interval > 365:
+                raise ValueError("Interval must be between 1 and 365.")
+            sched["interval"] = interval
         if "day_of_week" in updates:
             day = str(updates["day_of_week"]).strip().lower()
             if day not in DAYS_OF_WEEK:
